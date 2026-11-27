@@ -6,6 +6,7 @@ import { webcrypto } from "node:crypto";
 import { translate } from "./message-catalog.mjs";
 import { shortcutKey } from "./platform.mjs";
 import { caretPollDelay, caretPollFast, caretFreshFor } from "./caret-poll.mjs";
+import { writeHostClipboard } from "./shared-clipboard.mjs";
 const source = readFileSync(
   new URL("./remote-input.js", import.meta.url),
   "utf8",
@@ -74,6 +75,7 @@ function fixture(native = false, browserComposition = false, options = {}) {
     caretPollDelay,
     caretPollFast,
     caretFreshFor,
+    writeHostClipboard,
     translate,
     shortcutKey,
     Promise,
@@ -1553,5 +1555,99 @@ test('remote hover shape updates even without an editable focus and rejects arbi
     } finally {
       f.controller.dispose();
     }
+  });
+}
+
+{
+  // Paste probes are the caret checks readAndPaste makes itself; the caret
+  // poll passes its composition session, so it is not counted.
+  const pasteFixture = ({ sync = async () => {}, carets = [], caret } = {}) => {
+    const probes = [];
+    const f = fixture(true, false, {
+      clipboardActive: () => true,
+      syncClipboard: () => sync(),
+      caretRect: async session => {
+        if (session !== undefined) return { available: true, context: "a".repeat(32), field: "f".repeat(32), rect: [10, 20, 0, 24] };
+        probes.push(session);
+        return caret ? caret() : carets.shift() ?? { available: false };
+      },
+    });
+    const pasted = () => f.keys.some(([, code, down]) => code === "KeyV" && down);
+    return { f, probes, pasted };
+  };
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const slowSync = () => wait(200);
+  const at = (context, field, rect = [10, 20, 0, 24]) =>
+    ({ available: true, context: context.repeat(32), ...(field && { field: field.repeat(32) }), rect });
+
+  test("a shared clipboard paste checks the original field before sending the keys", async () => {
+    const { f, probes, pasted } = pasteFixture({ carets: [at("a", "f"), at("a", "f")] });
+    try {
+      await f.controller.readAndPaste();
+      assert.equal(probes.length, 2, "the field is read before and after the sync, however fast");
+      assert.ok(pasted());
+      assert.equal(f.statuses.at(-1), "已粘贴");
+    } finally { f.controller.dispose(); }
+  });
+
+  for (const duration of [90, 225]) {
+    test(`focus moving to another field 30 ms into a ${duration} ms sync never receives the paste`, async () => {
+      // Field B even shows its caret where field A had it.
+      let focus = at("a", "f");
+      const { f, pasted } = pasteFixture({
+        caret: () => focus,
+        sync: () => { setTimeout(() => { focus = at("b", "g"); }, 30); return wait(duration); },
+      });
+      try {
+        await f.controller.readAndPaste();
+        assert.equal(pasted(), false);
+        assert.equal(f.statuses.at(-1), "粘贴位置已切换，请回到原输入位置重试");
+      } finally { f.controller.dispose(); }
+    });
+  }
+
+  test("an input method reset inside the original field keeps the paste", async () => {
+    const { f, pasted } = pasteFixture({ sync: slowSync, carets: [at("a", "f"), at("b", "f")] });
+    try {
+      await f.controller.readAndPaste();
+      assert.ok(pasted());
+      assert.equal(f.statuses.at(-1), "已粘贴");
+    } finally { f.controller.dispose(); }
+  });
+
+  test("a guest without field names refuses any context change, as before", async () => {
+    const changed = pasteFixture({ carets: [at("a"), at("b")] });
+    try {
+      await changed.f.controller.readAndPaste();
+      assert.equal(changed.pasted(), false, "the same caret position is not the same field");
+    } finally { changed.f.controller.dispose(); }
+    const same = pasteFixture({ carets: [at("a"), at("a")] });
+    try {
+      await same.f.controller.readAndPaste();
+      assert.ok(same.pasted());
+    } finally { same.f.controller.dispose(); }
+  });
+
+  test("a shared clipboard paste tolerates one caret probe missed by a busy application", async () => {
+    const once = pasteFixture({ sync: slowSync, carets: [at("a", "f"), { available: false }, at("a", "f")] });
+    try {
+      await once.f.controller.readAndPaste();
+      assert.equal(once.probes.length, 3);
+      assert.ok(once.pasted());
+    } finally { once.f.controller.dispose(); }
+    const twice = pasteFixture({ sync: slowSync, carets: [at("a", "f"), { available: false }, { available: false }] });
+    try {
+      await twice.f.controller.readAndPaste();
+      assert.equal(twice.pasted(), false, "a field that stays unavailable is treated as a focus change");
+    } finally { twice.f.controller.dispose(); }
+  });
+
+  test("a failed shared clipboard sync never sends the paste keys", async () => {
+    const { f, pasted } = pasteFixture({ sync: async () => { throw new Error("本机剪贴板正被其他程序占用或持续变化，请稍后重新粘贴。"); } });
+    try {
+      await f.controller.readAndPaste();
+      assert.equal(pasted(), false);
+      assert.equal(f.statuses.at(-1), "本机剪贴板正被其他程序占用或持续变化，请稍后重新粘贴。");
+    } finally { f.controller.dispose(); }
   });
 }

@@ -103,6 +103,9 @@ class Engine(IBus.Engine):
     def __init__(self, **args):
         super().__init__(**args)
         self.context = ''
+        # Names the focused field. Unlike the context, an input method reset
+        # keeps it, so a paste can tell a re-rendered field from another one.
+        self.field = ''
         self.session = ''
         self.sequence = -1
         self.rect = None
@@ -121,6 +124,7 @@ class Engine(IBus.Engine):
         global active
         if active is not self:
             self.context = secrets.token_hex(16)
+            self.field = secrets.token_hex(16)
             self.rect = None
             self.reachable = False
             active = self
@@ -131,6 +135,7 @@ class Engine(IBus.Engine):
         if self.context_path != str(path):
             self.clear()
             self.context = secrets.token_hex(16)
+            self.field = secrets.token_hex(16)
             self.rect = None
         self.context_path = str(path)
         self.do_focus_in()
@@ -200,7 +205,7 @@ if not bus.register_component(component):
 def snapshot(engine):
     if engine is None or engine is not active or not engine.reachable or engine.purpose in (8, 9):
         return {'available': False}
-    return {'available': True, 'context': engine.context, 'rect': engine.rect}
+    return {'available': True, 'context': engine.context, 'field': engine.field, 'rect': engine.rect}
 
 
 def utf16_index(text, offset):

@@ -3,12 +3,22 @@ import { api, writeClipboard, nativeAvailable, native } from "./api";
 import { translate } from "./message-catalog.mjs";
 import { shortcutKey } from "./platform.mjs";
 import { caretPollDelay, caretPollFast, caretFreshFor } from "./caret-poll.mjs";
+import { writeHostClipboard } from "./shared-clipboard.mjs";
 import {
   readClipboardContent,
   transferFiles,
   hasFiles,
   imagePayload,
 } from "./image-transfer";
+
+// The guest names the focused field: an input method reset inside it keeps
+// the name, focus in any other field changes it, even at the same caret
+// position. A guest without field names only has the context, which a reset
+// also changes.
+const sameInputField = (before, after) => Boolean(after?.available) &&
+  (typeof before.field === "string" && before.field !== ""
+    ? after.field === before.field
+    : after.context === before.context);
 
 // A user gesture starts every host clipboard access. Fences and serialization
 // in the shared RFB patch ensure that repeated pastes are processed in order.
@@ -502,7 +512,8 @@ export function installRemoteInput(
       clearTimeout(copyTimer);
       if (nativeAvailable()) {
         if (typeof expected !== "number") throw new Error("无法确认本机剪贴板版本，请重新复制。");
-        const result = await native("clipboardSyncWrite", { ...content, revision: expected });
+        const result = await writeHostClipboard(native, { ...content, revision: expected }, { current: valid });
+        if (result?.busy) return;
         if (result?.superseded) { if (valid()) say("本机剪贴板已更新，请重新复制客机内容。"); return; }
       } else if (typeof content.png === "string") {
         const bytes = Uint8Array.from(atob(content.png), character => character.charCodeAt(0));
@@ -602,11 +613,15 @@ export function installRemoteInput(
       const id = getTargetId();
       say("正在粘贴…");
       return transport.runKeyAction(async sendKey => {
+        // Remember the field before the sync: focus can move while it runs,
+        // however briefly, and the keys must reach the original field only.
         const before = await caretRect?.();
         await syncClipboard();
-        const after = await caretRect?.();
+        let after = before?.available ? await caretRect?.() : undefined;
+        // A busy application can miss one probe without losing focus.
+        if (before?.available && !after?.available) after = await caretRect?.();
         if (disposed || !isActive() || id !== getTargetId() ||
-            (before?.available && (!after?.available || before.context !== after.context))) {
+            (before?.available && !sameInputField(before, after))) {
           throw new Error("粘贴位置已切换，请回到原输入位置重试");
         }
         for (const key of shortcutKeys("v", shift)) await sendKey(...key);
