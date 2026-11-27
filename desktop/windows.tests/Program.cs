@@ -38,18 +38,34 @@ if (args is ["--app-updater-only"]) return;
 #if WINDOWS
 NativeInputTests.Run();
 TrayMenuTests.Run();
-// Use an in-memory data object to leave the developer's clipboard intact.
+// Use an in-memory data object to leave the developer's clipboard intact. The
+// Win32 read applies the same rule to the format names the clipboard offers.
 using (var preview = new System.Drawing.Bitmap(2, 2))
 {
+    Task<string?> Decide(DataObject data) => SharedClipboard.CellOrRichText(data.GetFormats(autoConvert: false),
+        () => Task.FromResult<string>(data.TryGetData<string>(DataFormats.UnicodeText, autoConvert: false, out var text) ? text : ""));
     var data = new DataObject();
     data.SetImage(preview);
     data.SetText("https://example.com/image");
-    if (SharedClipboard.RichText(data) != null) throw new Exception("Image with a URL lost its image priority");
+    if (await Decide(data) != null) throw new Exception("Image with a URL lost its image priority");
     data.SetData("Biff8", false, new MemoryStream());
     data.SetText("A\tB\r\n1\t2");
-    if (SharedClipboard.RichText(data) != "A\tB\r\n1\t2") throw new Exception("Spreadsheet preview took priority over cells without RTF");
+    if (await Decide(data) != "A\tB\r\n1\t2") throw new Exception("Spreadsheet preview took priority over cells without RTF");
     data.SetData(DataFormats.UnicodeText, false, "");
-    if (SharedClipboard.RichText(data) != "") throw new Exception("Empty formatted cell fell back to its preview");
+    if (await Decide(data) != "") throw new Exception("Empty formatted cell fell back to its preview");
+    foreach (var format in SharedClipboard.CellFormatNames)
+    {
+        var cell = new DataObject();
+        cell.SetImage(preview);
+        cell.SetData(format, false, new MemoryStream());
+        if (await Decide(cell) != "") throw new Exception($"An empty {format} cell fell back to its preview");
+    }
+    var rich = new DataObject();
+    rich.SetImage(preview);
+    rich.SetData(DataFormats.Rtf, false, @"{\rtf1 x}");
+    if (await Decide(rich) != null) throw new Exception("Rich text without text took priority over its picture");
+    rich.SetText("x");
+    if (await Decide(rich) != "x") throw new Exception("Rich text with a rendered picture lost its text");
 }
 #endif
 

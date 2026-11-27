@@ -673,7 +673,7 @@ internal sealed class MainWindow : Form
                     using (var picker = new FolderBrowserDialog { Description = InterfaceLanguage.Text(request.Text("purpose") == "environmentStorage" ? "请选择用于保存镜像和虚拟磁盘的空文件夹。" : "仅此文件夹会与 Cage 共享。请选择具体项目。"), UseDescriptionForTitle = true, ShowNewFolderButton = true })
                         result = ShowPickerDialog(picker) == DialogResult.OK ? picker.SelectedPath : "";
                     break;
-                case "clipboardRead": result = SharedClipboard.WithRetry(() => Clipboard.ContainsText() ? Clipboard.GetText() : ""); break;
+                case "clipboardRead": result = await SharedClipboard.ReadText(lifetime.Token); break;
                 case "clipboardRevision": result = SharedClipboard.Revision; break;
                 case "clipboardSyncCancel": SharedClipboard.Cancel(); result = true; break;
                 case "clipboardSyncRead": result = await SharedClipboard.Read(request, lifetime.Token); break;
@@ -714,18 +714,13 @@ internal sealed class MainWindow : Form
                     result = response.Data; break;
                 }
                 case "clipboardReadContent":
-                    if (SharedClipboard.WithRetry(Clipboard.ContainsFileDropList)) result = RememberFiles(SharedClipboard.WithRetry(() => Clipboard.GetFileDropList().Cast<string>().ToArray()));
-                    else if (SharedClipboard.RichText(SharedClipboard.WithRetry(Clipboard.GetDataObject)) is { } copiedText) result = new { text = copiedText };
-                    else if (SharedClipboard.ReadPngBytes() is { } pngBytes)
-                    {
-                        if (pngBytes.Length > 20 * 1024 * 1024) throw new InvalidDataException("图片不能超过 20 MB");
-                        using var pngStream = new MemoryStream(pngBytes);
-                        using var clipboardImage = Image.FromStream(pngStream);
-                        if ((long)clipboardImage.Width * clipboardImage.Height > 40_000_000) throw new InvalidDataException("图片不能超过 4000 万像素");
-                        result = new { png = Convert.ToBase64String(pngBytes) };
-                    }
-                    else result = new { text = SharedClipboard.WithRetry(() => Clipboard.ContainsText() ? Clipboard.GetText() : "") };
+                {
+                    var copied = await SharedClipboard.ReadContent(lifetime.Token);
+                    if (copied.Files != null) result = RememberFiles(copied.Files);
+                    else if (copied.Png != null) result = new { png = Convert.ToBase64String(copied.Png) };
+                    else result = new { text = copied.Text ?? "" };
                     break;
+                }
                 case "appReference":
                     var appReference = request.Text("kind") switch {
                         "source" => "https://github.com/Lee-xeo/Claude-Cage/commits/main",
@@ -754,7 +749,7 @@ internal sealed class MainWindow : Form
                     break;
                 }
                 case "clipboardWrite":
-                    SharedClipboard.WithRetry(() => { if (request.Text("text") is { Length: > 0 } text) Clipboard.SetText(text); else Clipboard.Clear(); });
+                    await SharedClipboard.WriteText(request.Text("text"), lifetime.Token);
                     result = true; break;
                 case "refreshLanguage":
                     await InterfaceLanguage.Refresh();
