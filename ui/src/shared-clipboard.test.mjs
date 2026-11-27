@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { clipboardReconnectDelay, copyGuestText, shareClipboard } from "./shared-clipboard.mjs";
+import { clipboardBusyRetryDelay, clipboardReconnectDelay, clipboardSyncRounds, copyGuestText, shareClipboard, writeHostClipboard } from "./shared-clipboard.mjs";
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
@@ -477,4 +477,129 @@ test("external clipboard revision bumps with identical content or native unchang
     await f.controller.poll();
     assert.equal(f.sent.length, 1, "native unchanged marker must not send or fail");
   } finally { f.controller.dispose(); }
+});
+
+// A host clipboard that another application holds open for a moment.
+function busyFixture({ busyReads = 0, busyWrites = 0, content = { text: "host copy" }, churn = false } = {}) {
+  const sent = [], active = [], writes = [], notices = [];
+  let revision = 1, reads = 0, writeAttempts = 0, closed = 0, busyLeft = busyReads, busyWritesLeft = busyWrites;
+  const socket = { readyState: 1, send: text => {
+    const value = JSON.parse(text);
+    sent.push(Object.fromEntries(Object.entries(value).filter(([key]) => key !== "serial")));
+    queueMicrotask(() => socket.onmessage({ data: JSON.stringify({ ack: value.serial }) }));
+  }, close() { closed++; this.readyState = 3; this.onclose?.(); } };
+  const controller = shareClipboard({
+    connect: () => socket, interval: 60000, onStatus: text => notices.push(text), setActive: value => active.push(value),
+    schedule: () => 0,
+    native: async (action, value) => {
+      // A clipboard that keeps changing reports a newer revision every time.
+      if (action === "clipboardRevision") return churn ? ++revision : revision;
+      if (action === "clipboardSyncRead") {
+        reads++;
+        if (busyLeft === Infinity || busyLeft-- > 0) return { revision, busy: true };
+        return { ...content, revision };
+      }
+      if (action === "clipboardSyncWrite") {
+        writeAttempts++;
+        if (busyWritesLeft === Infinity || busyWritesLeft-- > 0) return { revision, busy: true };
+        content = { text: value.text }; writes.push(content);
+        return { revision: ++revision };
+      }
+    },
+  });
+  socket.onopen();
+  socket.onmessage({ data: JSON.stringify({ hello: { version: 1, os: "windows", session: "busy-session", formats: ["text", "png", "files"], available: true } }) });
+  return { controller, sent, active, writes, notices, reads: () => reads, writeAttempts: () => writeAttempts, closed: () => closed,
+    guest: value => socket.onmessage({ data: JSON.stringify(value) }),
+    host: value => { content = value; revision++; }, busyNext: count => { busyLeft = count; } };
+}
+
+test("a busy host clipboard is read again shortly instead of being sent empty or dropping the guest", async () => {
+  const f = busyFixture({ busyReads: 3 });
+  try {
+    await settle();
+    assert.deepEqual(f.sent, [], "a locked clipboard is not guessed as empty text");
+    await new Promise(resolve => setTimeout(resolve, clipboardBusyRetryDelay * 6));
+    assert.deepEqual(f.sent, [{ text: "host copy" }]);
+    assert.equal(f.reads(), 4);
+    assert.equal(f.closed(), 0, "the guest connection stays up");
+    assert.notEqual(f.active.at(-1), false);
+  } finally { f.controller.dispose(); }
+});
+
+test("an explicit paste waits through a busy host clipboard and delivers the copy", async () => {
+  const f = busyFixture();
+  try {
+    await settle();
+    assert.deepEqual(f.sent, [{ text: "host copy" }]);
+    f.host({ text: "copied just before paste" });
+    f.busyNext(2);
+    const reads = f.reads();
+    await f.controller.sync();
+    assert.deepEqual(f.sent, [{ text: "host copy" }, { text: "copied just before paste" }]);
+    assert.equal(f.reads(), reads + 3);
+    assert.equal(f.closed(), 0);
+  } finally { f.controller.dispose(); }
+});
+
+test("an explicit paste gives up on a host clipboard that stays busy", async () => {
+  const f = busyFixture({ busyReads: Infinity });
+  try {
+    await settle();
+    const started = Date.now();
+    await assert.rejects(f.controller.sync(), /占用或持续变化/);
+    assert.ok(Date.now() - started >= clipboardBusyRetryDelay * (clipboardSyncRounds - 1));
+    assert.deepEqual(f.sent, [], "a locked clipboard is never sent as empty text");
+    assert.equal(f.closed(), 0);
+  } finally { f.controller.dispose(); }
+});
+
+test("an explicit paste gives up on a host clipboard that never stops changing", async () => {
+  const f = busyFixture({ churn: true });
+  try {
+    await settle();
+    await assert.rejects(f.controller.sync(), /占用或持续变化/);
+    assert.equal(f.closed(), 0);
+  } finally { f.controller.dispose(); }
+});
+
+test("hiding the window stops rereading a busy host clipboard until it is shown again", async () => {
+  const f = busyFixture({ busyReads: Infinity });
+  try {
+    await settle();
+    assert.equal(f.reads(), 1);
+    f.controller.setVisible(false);
+    await new Promise(resolve => setTimeout(resolve, 150));
+    assert.equal(f.reads(), 1, "no background reread while hidden");
+    f.busyNext(0);
+    f.controller.setVisible(true);
+    await new Promise(resolve => setTimeout(resolve, clipboardBusyRetryDelay * 2));
+    assert.equal(f.reads(), 2, "showing the window reads once more");
+    assert.deepEqual(f.sent, [{ text: "host copy" }]);
+  } finally { f.controller.dispose(); }
+});
+
+test("a guest copy waits through a busy host clipboard and is written once it is free", async () => {
+  const f = busyFixture({ busyWrites: 2 });
+  try {
+    await settle();
+    f.guest({ text: "guest copy" });
+    await new Promise(resolve => setTimeout(resolve, clipboardBusyRetryDelay * 4));
+    assert.equal(f.writeAttempts(), 3);
+    assert.deepEqual(f.writes, [{ text: "guest copy" }]);
+    assert.equal(f.notices.at(-1), "已复制到本机");
+    assert.equal(f.closed(), 0);
+  } finally { f.controller.dispose(); }
+});
+
+test("a host clipboard write gives up after the paste bound and stops once it is no longer wanted", async () => {
+  let attempts = 0;
+  const busy = async () => { attempts++; return { revision: 1, busy: true }; };
+  await assert.rejects(writeHostClipboard(busy, { text: "x" }, { wait: async () => {} }), /占用/);
+  assert.equal(attempts, clipboardSyncRounds);
+  attempts = 0;
+  let wanted = 2;
+  const result = await writeHostClipboard(busy, { text: "x" }, { wait: async () => {}, current: () => wanted-- > 0 });
+  assert.equal(result.busy, true, "a stale write returns without retrying further");
+  assert.equal(attempts, 2);
 });

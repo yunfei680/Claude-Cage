@@ -88,42 +88,62 @@ WebMessageReplyTests.Run();
 NativeInputTests.Run();
 TrayMenuTests.Run();
 await SingleInstanceTests.Run();
-// Use an in-memory data object to leave the developer's clipboard intact.
+// Use an in-memory data object to leave the developer's clipboard intact. The
+// Win32 read and the echo check apply the same rules to the format names the
+// clipboard offers.
+static Func<Task<string>> TextOf(DataObject data) =>
+    () => Task.FromResult<string>(data.TryGetData<string>(DataFormats.UnicodeText, autoConvert: false, out var text) ? text : "");
+Task<string?> Decide(DataObject data) => SharedClipboard.CellOrRichText(data.GetFormats(autoConvert: false), TextOf(data));
+Task<string?> Preserved(DataObject data) => SharedClipboard.PreservedText(data.GetFormats(autoConvert: false), TextOf(data));
+Task<bool> Echo(DataObject data, string incoming) => SharedClipboard.IsHostEcho(data.GetFormats(autoConvert: false), TextOf(data), incoming);
 using (var preview = new System.Drawing.Bitmap(2, 2))
 {
     var data = new DataObject();
     data.SetImage(preview);
     data.SetText("https://example.com/image");
-    if (SharedClipboard.RichText(data) != null) throw new Exception("Image with a URL lost its image priority");
+    if (await Decide(data) != null) throw new Exception("Image with a URL lost its image priority");
     data.SetData("Biff8", false, new MemoryStream());
     data.SetText("A\tB\r\n1\t2");
-    if (SharedClipboard.RichText(data) != "A\tB\r\n1\t2") throw new Exception("Spreadsheet preview took priority over cells without RTF");
+    if (await Decide(data) != "A\tB\r\n1\t2") throw new Exception("Spreadsheet preview took priority over cells without RTF");
     data.SetData(DataFormats.UnicodeText, false, "");
-    if (SharedClipboard.RichText(data) != "") throw new Exception("Empty formatted cell fell back to its preview");
-    if (!SharedClipboard.IsHostEcho(data, "")) throw new Exception("Empty echo replaced an empty formatted cell");
+    if (await Decide(data) != "") throw new Exception("Empty formatted cell fell back to its preview");
+    if (!await Echo(data, "")) throw new Exception("Empty echo replaced an empty formatted cell");
+    foreach (var format in SharedClipboard.CellFormatNames)
+    {
+        var cell = new DataObject();
+        cell.SetImage(preview);
+        cell.SetData(format, false, new MemoryStream());
+        if (await Decide(cell) != "") throw new Exception($"An empty {format} cell fell back to its preview");
+    }
+    var rich = new DataObject();
+    rich.SetImage(preview);
+    rich.SetData(DataFormats.Rtf, false, @"{\rtf1 x}");
+    if (await Decide(rich) != null) throw new Exception("Rich text without text took priority over its picture");
+    rich.SetText("x");
+    if (await Decide(rich) != "x") throw new Exception("Rich text with a rendered picture lost its text");
 }
 {
     var cells = new DataObject();
     cells.SetData("Biff12", false, new MemoryStream());
     cells.SetText("A\tB\r\n1\t2");
-    if (!SharedClipboard.IsHostEcho(cells, "A\tB\n1\t2")) throw new Exception("LF echo replaced the host spreadsheet cells");
-    if (SharedClipboard.IsHostEcho(cells, "new guest text")) throw new Exception("New guest text could not replace spreadsheet cells");
+    if (!await Echo(cells, "A\tB\n1\t2")) throw new Exception("LF echo replaced the host spreadsheet cells");
+    if (await Echo(cells, "new guest text")) throw new Exception("New guest text could not replace spreadsheet cells");
 }
 {
     // Figma: CF_HTML plus UnicodeText. An echo of that text must keep the layers.
     var figma = new DataObject();
     figma.SetData(DataFormats.Html, false, "Version:0.9\r\nStartHTML:0\r\n<html><body><!--StartFragment--><span data-metadata=\"figma\">Layer</span><!--EndFragment--></body></html>");
     figma.SetText("Title\r\nBody");
-    if (SharedClipboard.RichText(figma) != null) throw new Exception("HTML changed the read-side rich-text rule");
-    if (!SharedClipboard.IsHostEcho(figma, "Title\r\nBody")) throw new Exception("Same-text echo replaced host HTML");
-    if (!SharedClipboard.IsHostEcho(figma, "Title\nBody")) throw new Exception("LF echo replaced host HTML");
-    if (SharedClipboard.IsHostEcho(figma, "Other text")) throw new Exception("New guest text could not replace host HTML");
+    if (await Decide(figma) != null) throw new Exception("HTML changed the read-side rich-text rule");
+    if (!await Echo(figma, "Title\r\nBody")) throw new Exception("Same-text echo replaced host HTML");
+    if (!await Echo(figma, "Title\nBody")) throw new Exception("LF echo replaced host HTML");
+    if (await Echo(figma, "Other text")) throw new Exception("New guest text could not replace host HTML");
     var htmlOnly = new DataObject();
     htmlOnly.SetData(DataFormats.Html, false, "<b>x</b>");
-    if (SharedClipboard.IsHostEcho(htmlOnly, "")) throw new Exception("Empty guest text could not clear HTML without text");
+    if (await Echo(htmlOnly, "")) throw new Exception("Empty guest text could not clear HTML without text");
     var plain = new DataObject();
     plain.SetText("Title");
-    if (SharedClipboard.PreservedText(plain) != null) throw new Exception("Plain text was treated as native host data");
+    if (await Preserved(plain) != null) throw new Exception("Plain text was treated as native host data");
 }
 using (var picture = new System.Drawing.Bitmap(2, 2))
 {
@@ -133,7 +153,7 @@ using (var picture = new System.Drawing.Bitmap(2, 2))
     browser.SetData("PNG", false, new MemoryStream([0x89, 0x50, 0x4E, 0x47]));
     browser.SetData(DataFormats.Html, false, "<img src=\"https://example.com/image.png\">");
     browser.SetText("https://example.com/image.png");
-    if (SharedClipboard.RichText(browser) != null) throw new Exception("Browser image with HTML and a URL lost its image priority");
+    if (await Decide(browser) != null) throw new Exception("Browser image with HTML and a URL lost its image priority");
 }
 #endif
 
