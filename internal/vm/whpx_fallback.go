@@ -16,7 +16,7 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/limatype"
 	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
 
-	"github.com/sylvinus/agent-vm/internal/version"
+	"github.com/Lee-xeo/Claude-Cage/internal/version"
 )
 
 // whpxHost is the host system of a QEMU VM that uses WHPX; tests replace it.
