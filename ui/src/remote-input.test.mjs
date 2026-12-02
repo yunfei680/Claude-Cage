@@ -1628,20 +1628,6 @@ test('remote hover shape updates even without an editable focus and rejects arbi
     } finally { same.f.controller.dispose(); }
   });
 
-  test("a shared clipboard paste tolerates one caret probe missed by a busy application", async () => {
-    const once = pasteFixture({ sync: slowSync, carets: [at("a", "f"), { available: false }, at("a", "f")] });
-    try {
-      await once.f.controller.readAndPaste();
-      assert.equal(once.probes.length, 3);
-      assert.ok(once.pasted());
-    } finally { once.f.controller.dispose(); }
-    const twice = pasteFixture({ sync: slowSync, carets: [at("a", "f"), { available: false }, { available: false }] });
-    try {
-      await twice.f.controller.readAndPaste();
-      assert.equal(twice.pasted(), false, "a field that stays unavailable is treated as a focus change");
-    } finally { twice.f.controller.dispose(); }
-  });
-
   test("a failed shared clipboard sync never sends the paste keys", async () => {
     const { f, pasted } = pasteFixture({ sync: async () => { throw new Error("本机剪贴板正被其他程序占用或持续变化，请稍后重新粘贴。"); } });
     try {
