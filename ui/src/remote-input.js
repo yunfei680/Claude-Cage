@@ -617,9 +617,7 @@ export function installRemoteInput(
         // however briefly, and the keys must reach the original field only.
         const before = await caretRect?.();
         await syncClipboard();
-        let after = before?.available ? await caretRect?.() : undefined;
-        // A busy application can miss one probe without losing focus.
-        if (before?.available && !after?.available) after = await caretRect?.();
+        const after = before?.available ? await caretRect?.() : undefined;
         if (disposed || !isActive() || id !== getTargetId() ||
             (before?.available && !sameInputField(before, after))) {
           throw new Error("粘贴位置已切换，请回到原输入位置重试");
