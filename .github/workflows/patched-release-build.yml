@@ -1,6 +1,6 @@
 name: Patched build of new Cage releases
 # Once a day, look for a new release of Lee-xeo/Claude-Cage. When there is
-# one, apply this fork's changes (branch smooth-v0.2.3, minus .github) to it, build
+# one, apply this fork's changes (branch smooth-v0.2.5, minus .github) to it, build
 # and test the unsigned Windows installer with Cage's own build scripts, and
 # open an issue here saying where to download it or what went wrong.
 # Nothing is pushed and no secrets are used.
@@ -24,7 +24,7 @@ concurrency:
   cancel-in-progress: false
 env:
   UPSTREAM: Lee-xeo/Claude-Cage
-  PATCH_BRANCH: smooth-v0.2.3
+  PATCH_BRANCH: smooth-v0.2.5
 jobs:
   prepare:
     runs-on: ubuntu-latest
