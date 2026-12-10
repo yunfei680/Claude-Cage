@@ -60,6 +60,27 @@ TERMINAL_PROFILE
 `
 }
 
+//go:embed claude-archive.py
+var claudeArchive string
+
+//go:embed claude-archive-hooks.json
+var claudeArchiveHooks string
+
+// claudeArchiveHooksPath holds the archive hooks as managed settings, so
+// every account's CLI and Desktop's Code tab archive conversations and memory
+// without Cage editing the user's own settings files.
+const (
+	claudeArchiveHooksDir  = "/etc/claude-code/managed-settings.d"
+	claudeArchiveHooksPath = claudeArchiveHooksDir + "/50-claude-archive.json"
+)
+
+func claudeArchiveScript() string {
+	return "sudo tee /usr/local/libexec/claude-archive >/dev/null <<'CAGE_CLAUDE_ARCHIVE'\n" + claudeArchive + "\nCAGE_CLAUDE_ARCHIVE\nsudo chmod 0755 /usr/local/libexec/claude-archive\n" +
+		"sudo ln -sfn /usr/local/libexec/claude-archive /usr/local/bin/claude-archive\n" +
+		"sudo install -d -m 0755 " + claudeArchiveHooksDir + "\n" +
+		"sudo tee " + claudeArchiveHooksPath + " >/dev/null <<'CAGE_CLAUDE_ARCHIVE_HOOKS'\n" + claudeArchiveHooks + "\nCAGE_CLAUDE_ARCHIVE_HOOKS\nsudo chmod 0644 " + claudeArchiveHooksPath + "\n"
+}
+
 //go:embed guest-audio.sh
 var guestAudio string
 
@@ -452,7 +473,7 @@ unset account_name
 `
 
 func componentStartScript() string {
-	return clearAccountComment + APTBootstrapScript + "\n" + guestMigrationScript + "\n" + claudeAccountScript() + toolInstallFunctions() + "\n" + browserServices() + "\nsudo tee /etc/workbench/editor-theme.json >/dev/null <<'CAGE_EDITOR_THEME'\n" + editorTheme + "\nCAGE_EDITOR_THEME\nif systemctl is-active --quiet code-editor.service; then sudo systemctl stop code-editor.service; fi\n" + guestStart + "\n" + guestLegacyCleanup
+	return clearAccountComment + APTBootstrapScript + "\n" + guestMigrationScript + "\n" + claudeAccountScript() + claudeArchiveScript() + toolInstallFunctions() + "\n" + browserServices() + "\nsudo tee /etc/workbench/editor-theme.json >/dev/null <<'CAGE_EDITOR_THEME'\n" + editorTheme + "\nCAGE_EDITOR_THEME\nif systemctl is-active --quiet code-editor.service; then sudo systemctl stop code-editor.service; fi\n" + guestStart + "\n" + guestLegacyCleanup
 }
 
 func markGuestStart(body string) string {
