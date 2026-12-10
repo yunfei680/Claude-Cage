@@ -114,6 +114,7 @@ jobs:
           runuser -u cage -- go vet ./internal/managedproxy ./internal/workbench ./cmd/cage
           runuser -u cage -- uv run --no-project --python 3.11 internal/cage/desktop-downloads.test.py
           runuser -u cage -- uv run --no-project --python 3.11 internal/cage/desktop-history.test.py
+          runuser -u cage -- uv run --no-project --python 3.11 internal/cage/claude-archive.test.py
           runuser -u cage -- uv run --no-project --python 3.11 internal/cage/display-governor.test.py
           runuser -u cage -- uv run --no-project --python 3.11 internal/cage/shared-clipboard.test.py
           runuser -u cage -- uv run --no-project --python 3.11 internal/workbench/cache_maintenance_test.py
