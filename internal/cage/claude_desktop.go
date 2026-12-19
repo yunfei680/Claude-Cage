@@ -171,7 +171,7 @@ sudo tee /etc/workbench/desktop-openbox.xml >/dev/null <<'CAGE_CLAUDE_WINDOWS'
 <openbox_config xmlns="http://openbox.org/3.4/rc">
 <focus><focusNew>yes</focusNew><followMouse>no</followMouse></focus>
 <desktops><number>1</number></desktops>
-<applications><application type="normal"><decor>no</decor><maximized>yes</maximized></application></applications>
+<applications><application type="normal"><decor>no</decor><maximized>yes</maximized></application><application class="Pcmanfm" type="normal"><decor>yes</decor><maximized>no</maximized><position force="yes"><x>center</x><y>center</y></position><size><width>70%</width><height>70%</height></size></application></applications>
 </openbox_config>
 CAGE_CLAUDE_WINDOWS
 # A Desktop opened before the environment's components were updated keeps

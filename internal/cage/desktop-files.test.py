@@ -149,6 +149,68 @@ class FileBrokerTests(unittest.TestCase):
             'directory': True,
         })
 
+    def test_guest_only_folders_open_in_the_environment_file_manager(self):
+        root = Path(self.temp.name).resolve()
+        shared = root / 'project 共享'
+        covered = root / 'covered'
+        scratch = root / 'scratch'
+        for folder in (shared, covered, scratch, root / 'project 共享-other'):
+            folder.mkdir()
+        note = scratch / 'note.md'
+        note.write_text('note')
+        mountinfo = root / 'mountinfo'
+        mountinfo.write_text(
+            '22 1 254:1 / / rw,relatime shared:1 - ext4 /dev/vda1 rw,discard\n'
+            f'40 22 0:40 / {str(shared).replace(" ", chr(92) + "040")} rw,nosuid master:2 - fuse.sshfs :F:/project rw\n'
+            f'41 22 0:41 / {covered} rw - fuse.sshfs :F:/covered rw\n'
+            f'42 41 0:42 / {covered} rw - tmpfs tmpfs rw\n', encoding='utf-8')
+        launched = root / 'launched'
+        manager = root / 'bin' / 'file-manager'
+        manager.parent.mkdir()
+        manager.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" >> {shlex.quote(str(launched))}\n')
+        manager.chmod(0o755)
+        folders = files.GuestFolders(str(mountinfo), str(manager))
+        self.assertFalse(folders.owns(str(shared)))
+        self.assertFalse(folders.owns(str(shared / 'a.txt')))
+        self.assertTrue(folders.owns(str(root / 'project 共享-other')))
+        self.assertTrue(folders.owns(str(covered)))
+        self.assertTrue(folders.owns(str(scratch)))
+        self.assertFalse(files.GuestFolders(str(root / 'no-mountinfo')).owns(str(scratch)))
+
+        broker = files.Broker(root / 'uploads', lambda request, paths: self.delivered.append((request, paths)),
+                              guest_folders=folders)
+        # A folder opens itself, a file the folder that holds it; the portal hears success.
+        key = broker.open_path(str(scratch), 'reveal', handle='/request/folder')['id']
+        self.assertEqual(broker.claim_open(key), {'handled': True})
+        self.assertNotIn(key, broker.requests)
+        self.assertEqual(self.delivered[-1][1], [])
+        key = broker.open_path(note.as_uri())['id']
+        self.assertEqual(broker.claim_open(key), {'handled': True})
+        self.assertEqual(broker.snapshot()['opens'], [])
+        for _ in range(100):
+            if launched.exists() and len(launched.read_text().splitlines()) == 4:
+                break
+            threading.Event().wait(.05)
+        self.assertEqual(launched.read_text().splitlines(), ['--new-win', str(scratch)] * 2)
+
+        # The host keeps what it shares.
+        key = broker.open_path(str(shared / '..' / 'project 共享'))['id']
+        self.assertEqual(broker.claim_open(key), {'id': key, 'path': str(shared), 'action': 'open'})
+        # Without a file manager the host shows why, and the portal hears the failure.
+        broker.guest_folders = files.GuestFolders(str(mountinfo), str(root / 'bin' / 'missing'))
+        key = broker.open_path(str(scratch), handle='/request/missing')['id']
+        self.assertIn('文件管理器', broker.claim_open(key)['error'])
+        broker.complete_open(key, 'no file manager')
+        self.assertIsNone(self.delivered[-1][1])
+
+        # A published download still opens on the host.
+        class StubDownloads:
+            def resolve_open(self, path):
+                return {'path': '/shared/Downloads/note.md', 'download_id': '11111111-1111-1111-1111-111111111111'}
+        broker = files.Broker(root / 'uploads-dl', downloads=StubDownloads(), guest_folders=folders)
+        key = broker.open_path(str(note), 'reveal')['id']
+        self.assertEqual(broker.claim_open(key)['path'], '/shared/Downloads/note.md')
+
     def test_portal_failure_timeout_and_close_release_requests(self):
         chooser = self.broker.start('chooser')['id']
         self.broker.complete_open(chooser)

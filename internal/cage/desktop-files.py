@@ -61,12 +61,56 @@ def image_context():
     return context
 
 
+class GuestFolders:
+    """Folders only this environment has, shown in its own file manager.
+
+    The host opens what it shares into the guest over reverse-sshfs. A path on
+    any other mount, such as a scratch session under ~/.config or a folder in
+    /tmp, has no host location; it opens in a window on this display instead.
+    """
+
+    def __init__(self, mountinfo='/proc/self/mountinfo', manager='pcmanfm'):
+        self.mountinfo = mountinfo
+        self.manager = manager
+
+    def owns(self, path):
+        point, kind = '', ''
+        try:
+            with open(self.mountinfo, encoding='utf-8', errors='surrogateescape') as lines:
+                for line in lines:
+                    fields = line.split()
+                    if '-' not in fields[6:]:
+                        continue
+                    mount = re.sub(r'\\([0-7]{3})', lambda m: chr(int(m.group(1), 8)), fields[4])
+                    # The last of equally long mount points is the one on top.
+                    if (path == mount or path.startswith(mount.rstrip('/') + '/')) and len(mount) >= len(point):
+                        point, kind = mount, fields[fields.index('-', 6) + 1]
+        except (OSError, IndexError):
+            return False
+        return bool(point) and kind != 'fuse.sshfs'
+
+    def show(self, path):
+        target = Path(path)
+        folder = target if target.is_dir() else target.parent
+        if not folder.is_dir():
+            raise ValueError('文件已移动、删除或无法访问')
+        manager = shutil.which(self.manager)
+        if not manager:
+            raise ValueError('环境里还没有文件管理器，请在 Cage 中更新 Claude Desktop 后重试')
+        process = subprocess.Popen([manager, '--new-win', str(folder)], stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   start_new_session=True)
+        # A running file manager takes the folder and exits; reap it.
+        threading.Thread(target=process.wait, daemon=True).start()
+
+
 class Broker:
-    def __init__(self, directory, deliver=lambda request, paths: None, downloads=None):
+    def __init__(self, directory, deliver=lambda request, paths: None, downloads=None, guest_folders=None):
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.deliver = deliver
         self.downloads = downloads
+        self.guest_folders = guest_folders
         self.requests = {}
         self.lock = threading.RLock()
 
@@ -130,6 +174,14 @@ class Broker:
                     resolved = {'path': self.downloads.host_visible_path(path)}
             except ValueError as error:
                 return {'error': str(error)}
+        if (self.guest_folders and not resolved.get('download_id') and resolved['path'] == path
+                and self.guest_folders.owns(path)):
+            try:
+                self.guest_folders.show(path)
+            except (OSError, ValueError) as error:
+                return {'error': str(error)}
+            self.complete_open(key)
+            return {'handled': True}
         reply = {'id': key, 'path': resolved['path'], 'action': action}
         if resolved.get('download_id'):
             reply['download_id'] = resolved['download_id']
@@ -770,7 +822,7 @@ def main():
     shutil.rmtree(directory, ignore_errors=True)
     from importlib.machinery import SourceFileLoader
     downloads = SourceFileLoader('cage_desktop_downloads', '/usr/local/lib/desktop-downloads.py').load_module()
-    broker = Broker(directory, downloads=downloads.create_downloads(runtime))
+    broker = Broker(directory, downloads=downloads.create_downloads(runtime), guest_folders=GuestFolders())
     portal = Portal(broker)
     broker.deliver = portal.deliver
     socket = runtime / 'files.sock'
