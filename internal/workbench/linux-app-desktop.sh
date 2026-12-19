@@ -107,7 +107,7 @@ dbus-update-activation-environment DISPLAY XAUTHORITY HOME XDG_RUNTIME_DIR TZ LA
 # this session, which hands them to the open window.
 printf '%s' "$DBUS_SESSION_BUS_ADDRESS" > "$XDG_RUNTIME_DIR/bus-address"
 cat > "$XDG_RUNTIME_DIR/windows.xml" <<'XML'
-<openbox_config xmlns="http://openbox.org/3.4/rc"><desktops><number>1</number></desktops><applications><application type="normal"><decor>no</decor><maximized>yes</maximized></application></applications></openbox_config>
+<openbox_config xmlns="http://openbox.org/3.4/rc"><desktops><number>1</number></desktops><applications><application type="normal"><decor>no</decor><maximized>yes</maximized></application><application class="Pcmanfm" type="normal"><decor>yes</decor><maximized>no</maximized><position force="yes"><x>center</x><y>center</y></position><size><width>70%</width><height>70%</height></size></application></applications></openbox_config>
 XML
 openbox --config-file "$XDG_RUNTIME_DIR/windows.xml" >/dev/null 2>&1 &
 # Some desktop apps (for example Electron onboarding windows) call setBounds

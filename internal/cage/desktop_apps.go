@@ -7,8 +7,9 @@ var desktopAppOpen string
 
 // DesktopAppDependencies are the Debian packages every plugin desktop
 // application's session needs: its display, window manager, keyring, input
-// method, file chooser and clipboard. The vendor's package brings its own.
-const DesktopAppDependencies = "ca-certificates curl gnupg dbus-x11 xauth x11-utils x11-xserver-utils xdg-utils tigervnc-standalone-server tigervnc-tools openbox gnome-keyring gcr bubblewrap socat openssh-client libglib2.0-bin ibus ibus-gtk3 gir1.2-ibus-1.0 gir1.2-gtk-3.0 python3-gi python3-pil python3-xlib xsettingsd util-linux"
+// method, file chooser, file manager and clipboard. The vendor's package
+// brings its own.
+const DesktopAppDependencies = "ca-certificates curl gnupg dbus-x11 xauth x11-utils x11-xserver-utils xdg-utils tigervnc-standalone-server tigervnc-tools openbox gnome-keyring gcr bubblewrap socat openssh-client libglib2.0-bin ibus ibus-gtk3 gir1.2-ibus-1.0 gir1.2-gtk-3.0 python3-gi python3-pil python3-xlib xsettingsd util-linux pcmanfm"
 
 // DesktopAppSupportScript installs the helpers a plugin desktop application's
 // session shares with Claude Desktop, and the handler that gives sign-in links
