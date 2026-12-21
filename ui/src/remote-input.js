@@ -10,6 +10,15 @@ import {
   imagePayload,
 } from "./image-transfer";
 
+// The guest names the focused field: an input method reset inside it keeps
+// the name, focus in any other field changes it, even at the same caret
+// position. A guest without field names only has the context, which a reset
+// also changes.
+const sameInputField = (before, after) => Boolean(after?.available) &&
+  (typeof before.field === "string" && before.field !== ""
+    ? after.field === before.field
+    : after.context === before.context);
+
 // A user gesture starts every host clipboard access. Fences and serialization
 // in the shared RFB patch ensure that repeated pastes are processed in order.
 export function installRemoteInput(
@@ -624,11 +633,13 @@ export function installRemoteInput(
       const id = getTargetId();
       say("正在粘贴…");
       return transport.runKeyAction(async sendKey => {
+        // Remember the field before the sync: focus can move while it runs,
+        // however briefly, and the keys must reach the original field only.
         const before = await caretRect?.();
         await syncClipboard();
-        const after = await caretRect?.();
+        const after = before?.available ? await caretRect?.() : undefined;
         if (disposed || !isActive() || id !== getTargetId() ||
-            (before?.available && (!after?.available || before.context !== after.context))) {
+            (before?.available && !sameInputField(before, after))) {
           throw new Error("粘贴位置已切换，请回到原输入位置重试");
         }
         for (const key of shortcutKeys("v", shift)) await sendKey(...key);
