@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -175,7 +176,11 @@ func TestDebianPrepareScriptKeepsChoiceOutOfEnvironment(t *testing.T) {
 }
 
 func TestDebianSourcesSkipSourceIndexesAndTranslations(t *testing.T) {
-	skipGuestScriptOnWindows(t)
+	// The script edits files with GNU sed -i, as the Debian guest does;
+	// BSD sed on macOS reads the file name as an editing command.
+	if runtime.GOOS != "linux" {
+		t.Skip("the script runs only in the Debian guest, with GNU sed")
+	}
 	const stock = "Types: deb deb-src\nURIs: mirror+file://%s/debian.list\nSuites: trixie trixie-updates trixie-backports\n\n" +
 		"Types: deb deb-src\nURIs: mirror+file://%s/debian-security.list\nSuites: trixie-security\n"
 	for _, mode := range []string{"stock", "custom", "edited-later"} {
