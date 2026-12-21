@@ -24,7 +24,7 @@ concurrency:
   cancel-in-progress: false
 env:
   UPSTREAM: Lee-xeo/Claude-Cage
-  PATCH_BRANCH: smooth-v0.2.7-rc
+  PATCH_BRANCH: smooth-v0.2.8-rc
 jobs:
   prepare:
     runs-on: ubuntu-latest
